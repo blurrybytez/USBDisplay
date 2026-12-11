@@ -106,10 +106,10 @@ present. After it finishes, configure the new output in *Settings → Displays*.
 On `kernel-7.2` the script also applies
 `Linux/patches/ms912x-kernel-7.2-fixes.patch`, which backports upstream
 PR #45 (shadow framebuffer with accumulated damage, so no frames are
-dropped), aligns damage to 16-pixel blocks and adds compositor backpressure
-to avoid cursor/window trails on USB 2.0. The backpressure settings are
-persisted in `/etc/modprobe.d/ms912x.conf` (`throttle_area=150000`,
-`throttle_ms=50`).
+dropped), clamps every update to the 16-pixel block width the hardware
+requires and adds compositor backpressure to avoid cursor/window trails on
+USB 2.0. The backpressure settings are persisted in
+`/etc/modprobe.d/ms912x.conf` (`throttle_area=150000`, `throttle_ms=50`).
 
 ### Manual install on Arch Linux
 
@@ -148,13 +148,25 @@ persisted in `/etc/modprobe.d/ms912x.conf` (`throttle_area=150000`,
 
 ### Troubleshooting
 
-**Glitches / cursor trails in extended mode.** The patched `kernel-7.2`
-driver aligns damage to 16-pixel blocks and throttles the compositor when a
-large area changes, so fast mouse movement and window dragging do not pile up
-on the USB link. Tune `/etc/modprobe.d/ms912x.conf` (`throttle_area`,
-`throttle_ms`) if needed; `0` disables the backpressure. If a
-non-multiple-of-16 mode (e.g. 1366×768) still shows artifacts, use
+**Glitches in extended mode.** The device updates the framebuffer in 16-pixel
+blocks horizontally, so every transfer must be a multiple of 16 pixels wide.
+The patched driver clamps updates accordingly and throttles the compositor
+when a large area changes, so fast mouse movement and window dragging do not
+pile up on the USB link. Tune `/etc/modprobe.d/ms912x.conf` (`throttle_area`,
+`throttle_ms`) if needed; `0` disables the backpressure.
+
+Modes at 85.5 MHz — **1360×768** and **1366×768** — are still unreliable on
+these USB 2.0 adapters (`534d:6021`, `534d:0821`): they render a garbled
+picture with black areas and a single usable line, while 1280×720@60,
+1280×768@60, 1024×768 and 800×600 are clean. On 1366×768 the patched driver
+updates only the first 1360 columns, which leaves a 6-pixel stale stripe on
+the right instead of a glitched screen. For day-to-day use pick
 **1280×720@60**.
+
+> Desktops that auto-pick the preferred EDID mode (e.g. the `MonitorSetup`
+> helper from gh0stzk's bspwm dotfiles) will select 1366×768 at login. Force
+> 1280×720 for the adapter's output, for example:
+> `xrandr --output VGA-1-1 --mode 1280x720 --rate 60`.
 
 **Mouse cursor invisible on the external display (GNOME Wayland).** The ms912x
 driver exposes no cursor plane, so the compositor must draw the cursor
@@ -164,6 +176,19 @@ Cursor) to force a software cursor, or use the **GNOME on Xorg** session
 
 **Module loads but no signal.** Check `dmesg | grep ms912x`, unplug/replug the
 adapter, and on X11 verify the output with `xrandr --listproviders`.
+
+**`Kernel headers for <version> not found` while running the installer.** On a
+rolling distro, refreshing the package databases can upgrade `linux-headers`
+to a version newer than the running kernel (`uname -r`), and the package hook
+then removes the DKMS modules built for that kernel. The installer no longer
+upgrades headers that are already installed; if it happened anyway, either
+reboot into the newer kernel or reinstall the matching headers from the
+package cache:
+
+```bash
+sudo pacman -U /var/cache/pacman/pkg/linux-headers-$(uname -r)-x86_64.pkg.tar.zst
+sudo dkms autoinstall -k "$(uname -r)"
+```
 
 **Adapter disappeared / `device descriptor read/64, error -71`.** The dongle
 firmware can wedge and stop answering USB requests (`-71` is `EPROTO`). It may

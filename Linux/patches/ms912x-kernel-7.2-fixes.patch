@@ -257,7 +257,7 @@ index 1986128..23544f6 100644
  
  static void ms912x_usb_shutdown(struct usb_interface *interface)
 diff --git a/ms912x_transfer.c b/ms912x_transfer.c
-index a5f9932..90d1731 100644
+index a5f9932..c41325d 100644
 --- a/ms912x_transfer.c
 +++ b/ms912x_transfer.c
 @@ -2,13 +2,15 @@
@@ -365,7 +365,7 @@ index a5f9932..90d1731 100644
  
  	ret = usb_sg_init(sgr, usbdev, ms912x->bulk_pipe, 0, transfer_sgt->sgl,
  			  transfer_sgt->nents, request->transfer_len,
-@@ -66,11 +121,68 @@ static void ms912x_request_work(struct work_struct *work)
+@@ -66,11 +121,77 @@ static void ms912x_request_work(struct work_struct *work)
  
  dev_exit:
  	drm_dev_exit(idx);
@@ -402,18 +402,27 @@ index a5f9932..90d1731 100644
 +
 +		/*
 +		 * The device double buffers, so also resend the last rect.
-+		 * It updates the framebuffer in 16-pixel blocks.
++		 * It updates the framebuffer in 16-pixel blocks, so the width
++		 * of an update must be a multiple of 16. Modes whose width is
++		 * not (1366x768) lose their last few columns: they keep the
++		 * previous content, but the rest of the screen is correct.
 +		 */
 +		rect.x1 = ALIGN_DOWN(min(ms912x->dirty_rect.x1,
 +					 ms912x->sent_rect.x1), 16);
 +		rect.y1 = min(ms912x->dirty_rect.y1, ms912x->sent_rect.y1);
 +		rect.x2 = min_t(int, ALIGN(max(ms912x->dirty_rect.x2,
 +					       ms912x->sent_rect.x2), 16),
-+				ms912x->fb_width);
++				ALIGN_DOWN(ms912x->fb_width, 16));
 +		rect.y2 = min(max(ms912x->dirty_rect.y2, ms912x->sent_rect.y2),
 +			      ms912x->fb_height);
 +		ms912x->sent_rect = ms912x->dirty_rect;
 +		ms912x_clear_rect(&ms912x->dirty_rect);
++
++		/* Damage that only touches the unpadded right edge is lost. */
++		if (drm_rect_width(&rect) <= 0) {
++			mutex_unlock(&ms912x->shadow_lock);
++			continue;
++		}
 +
 +		request->transfer_len = ms912x_fill_transfer(
 +			request->transfer_buffer, ms912x->shadow, &rect);
@@ -439,7 +448,7 @@ index a5f9932..90d1731 100644
  }
  
  void ms912x_free_request(struct ms912x_usb_request *request)
-@@ -116,7 +228,6 @@ int ms912x_init_request(struct ms912x_device *ms912x,
+@@ -116,7 +237,6 @@ int ms912x_init_request(struct ms912x_device *ms912x,
  	request->ms912x = ms912x;
  
  	init_completion(&request->done);
@@ -447,7 +456,7 @@ index a5f9932..90d1731 100644
  	timer_setup(&request->timer, ms912x_request_timeout, 0);
  	INIT_WORK(&request->work, ms912x_request_work);
  	return 0;
-@@ -151,16 +262,13 @@ static inline unsigned int ms912x_rgb_to_v(unsigned int r, unsigned int g,
+@@ -151,16 +271,13 @@ static inline unsigned int ms912x_rgb_to_v(unsigned int r, unsigned int g,
  }
  
  static void ms912x_xrgb_to_yuv422_line(u8 *transfer_buffer,
@@ -465,7 +474,7 @@ index a5f9932..90d1731 100644
  	for (i = 0; i < width; i += 2) {
  		pixel1 = le32_to_cpup(&temp_buffer[i]);
  		pixel2 = le32_to_cpup(&temp_buffer[i + 1]);
-@@ -189,99 +297,85 @@ static void ms912x_xrgb_to_yuv422_line(u8 *transfer_buffer,
+@@ -189,99 +306,85 @@ static void ms912x_xrgb_to_yuv422_line(u8 *transfer_buffer,
  	}
  }
  

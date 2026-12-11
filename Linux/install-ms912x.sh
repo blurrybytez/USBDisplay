@@ -43,13 +43,36 @@ die()  { echo -e "\033[1;31m[x] $*\033[0m" >&2; exit 1; }
 # 1. Install build prerequisites (distro-aware)
 # ---------------------------------------------------------------------------
 install_prereqs() {
+    # Never upgrade linux-headers here: on rolling distros the repository
+    # version may not match the running kernel, and pacman/dnf/apt would then
+    # replace the headers the DKMS build needs (on Arch this also removes the
+    # already installed DKMS modules for the running kernel). Only install the
+    # headers when the running kernel has no build tree yet.
+    local need_headers=0
+    [[ -d "/lib/modules/${KERNEL}/build" ]] || need_headers=1
+
     if command -v pacman >/dev/null 2>&1; then
-        pacman -Sy --needed --noconfirm linux-headers dkms base-devel git
+        local pkgs=(dkms base-devel git)
+        if (( need_headers )); then
+            pkgs+=(linux-headers)
+            # Refresh the databases only when something has to be installed;
+            # -Sy would otherwise pull a newer, incompatible linux-headers.
+            pacman -Sy --noconfirm
+        fi
+        pacman -S --needed --noconfirm "${pkgs[@]}"
     elif command -v dnf >/dev/null 2>&1; then
-        dnf install -y "kernel-devel-${KERNEL}" dkms gcc make git
+        local pkgs=(dkms gcc make git)
+        if (( need_headers )); then
+            pkgs+=("kernel-devel-${KERNEL}")
+        fi
+        dnf install -y "${pkgs[@]}"
     elif command -v apt-get >/dev/null 2>&1; then
-        apt-get update
-        apt-get install -y "linux-headers-${KERNEL}" dkms build-essential git
+        local pkgs=(dkms build-essential git)
+        if (( need_headers )); then
+            pkgs+=("linux-headers-${KERNEL}")
+            apt-get update
+        fi
+        apt-get install -y "${pkgs[@]}"
     else
         warn "Unknown package manager. Install kernel headers + dkms + git manually."
     fi
@@ -184,8 +207,12 @@ Post-install notes
 1. Configure the new output in Settings -> Displays (mirror or extend).
    On GNOME Wayland, re-login if the output does not appear immediately.
 
-2. Damage is aligned to 16-pixel blocks. If a resolution that is not a
-   multiple of 16 (e.g. 1366x768) still shows artifacts, use 1280x720@60.
+2. The device updates the framebuffer in 16-pixel blocks per row, so the
+   width of every transfer must be a multiple of 16. Modes at 85.5 MHz
+   (1360x768, 1366x768) are corrupted on these USB 2.0 adapters: use
+   1280x720@60 (or 1280x768@60) instead. On 1366x768 the driver now updates
+   only the first 1360 columns, leaving a 6-pixel stripe on the right edge
+   instead of a garbled picture.
 
 3. If the mouse cursor is invisible on the external display under GNOME
    Wayland (no cursor plane in this driver), either change the cursor size
